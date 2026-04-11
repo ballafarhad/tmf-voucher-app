@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/tmf620-product-catalog/**'
+      - '.github/workflows/release.yml'
+      - '.releaserc.json'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install semantic-release
+        run: |
+          npm install -g \
+            semantic-release \
+            @semantic-release/commit-analyzer \
+            @semantic-release/release-notes-generator \
+            @semantic-release/github
+
+      - name: Run semantic-release
+        id: release
+        run: |
+          semantic-release 2>&1 | tee /tmp/sr-output.txt
+          VERSION=$(grep "Created tag" /tmp/sr-output.txt \
+            | grep -o 'v[0-9]*\.[0-9]*\.[0-9]*' | tail -1)
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          if [ -n "$VERSION" ]; then
+            echo "new_release=true" >> $GITHUB_OUTPUT
+          else
+            echo "new_release=false" >> $GITHUB_OUTPUT
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Trigger build-release workflow
+        if: steps.release.outputs.new_release == 'true'
+        run: |
+          VERSION="${{ steps.release.outputs.version }}"
+          echo "Triggering build for $VERSION"
+          curl -s -X POST \
+            -H "Authorization: token ${{ secrets.WORKFLOW_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            https://api.github.com/repos/ballafarhad/tmf-voucher-app/actions/workflows/build-release.yml/dispatches \
+            -d "{\"ref\":\"main\",\"inputs\":{\"version\":\"${VERSION}\"}}" \
+            | cat
+          echo "Dispatch sent for $VERSION"

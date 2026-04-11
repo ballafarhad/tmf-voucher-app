@@ -1,0 +1,8 @@
+{
+  "name": "tmf-voucher-app",
+  "version": "0.0.0-development",
+  "private": true,
+  "release": {
+    "branches": ["main"]
+  }
+}

@@ -1,0 +1,99 @@
+name: Promote to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to promote (e.g. v1.0.0)'
+        required: true
+        type: string
+      reason:
+        description: 'Reason for promotion'
+        required: true
+        type: string
+
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: tmf620-product-catalog
+
+jobs:
+  promote:
+    name: Promote to production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Validate version format
+        run: |
+          if [[ ! "${{ inputs.version }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version format. Must be vX.Y.Z"
+            exit 1
+          fi
+          echo "Promoting ${{ inputs.version }} to production"
+          echo "Reason: ${{ inputs.reason }}"
+          echo "Triggered by: ${{ github.actor }}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::561288619813:role/github-actions-platform
+          role-session-name: github-actions-promote
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify image exists in ECR
+        run: |
+          VERSION="${{ inputs.version }}"
+          echo "Verifying $VERSION exists in ECR..."
+          aws ecr describe-images \
+            --repository-name ${{ env.ECR_REPOSITORY }} \
+            --image-ids imageTag=${VERSION} \
+            --region ${{ env.AWS_REGION }} > /dev/null 2>&1 || \
+          { echo "Image ${VERSION} not found in ECR. Build it first."; exit 1; }
+          echo "Image ${VERSION} confirmed in ECR"
+
+      - name: Checkout platform-gitops
+        uses: actions/checkout@v4
+        with:
+          repository: ballafarhad/platform-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: platform-gitops
+
+      - name: Update production image tag
+        run: |
+          cd platform-gitops
+          VERSION="${{ inputs.version }}"
+
+          sed -i "s|tag: \".*\"|tag: \"${VERSION}\"|g" \
+            apps/production/tmf620/helmrelease.yaml
+
+          git config user.name "release-bot"
+          git config user.email "release-bot@ballafarhad.com"
+          git add apps/production/tmf620/helmrelease.yaml
+          git commit -m "chore(production): promote tmf620 to ${VERSION}
+
+          Manually promoted by: ${{ github.actor }}
+          Version: ${VERSION}
+          Reason: ${{ inputs.reason }}
+          Workflow run: ${{ github.run_id }}"
+          git push
+
+      - name: Summary
+        run: |
+          VERSION="${{ inputs.version }}"
+          echo "## Production Promotion Complete" >> $GITHUB_STEP_SUMMARY
+          echo "| Field | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | ${VERSION} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Promoted by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Reason | ${{ inputs.reason }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Run ID | ${{ github.run_id }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Flux will reconcile production within 5 minutes." >> $GITHUB_STEP_SUMMARY
