@@ -60,7 +60,7 @@ jobs:
           echo "Image ${VERSION} confirmed in ECR"
 
       - name: Checkout platform-gitops
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: ballafarhad/platform-gitops
           token: ${{ secrets.GITOPS_TOKEN }}
